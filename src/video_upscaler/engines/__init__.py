@@ -4,6 +4,7 @@ from video_upscaler.engines.base import (
     BaseEngine,
     EngineUnavailableError,
     UpscaleConfig,
+    UpscaleCancelledError,
     UpscaleError,
     UpscaleResult,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "ProgressReporter",
     "RealESRGANEngine",
     "UpscaleConfig",
+    "UpscaleCancelledError",
     "UpscaleError",
     "UpscaleResult",
     "Upscaler",

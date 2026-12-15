@@ -11,6 +11,7 @@ from video_upscaler.core.types import QualityProfile, VideoInfo
 from video_upscaler.engines.base import (
     BaseEngine,
     UpscaleConfig,
+    UpscaleCancelledError,
     UpscaleError,
     UpscaleResult,
 )
@@ -38,6 +39,22 @@ def _default_filter_chain_fn(
     from video_upscaler.filters.chain import build_filter_chain
 
     return build_filter_chain(target_w, target_h, denoise=denoise, sharpen=sharpen, deband=deband)
+
+
+def _terminate_process(proc: subprocess.Popen) -> None:
+    """Terminate the ffmpeg child process, escalating to kill if needed."""
+    try:
+        proc.terminate()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+            proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 class FFmpegPrecisionEngine(BaseEngine):
@@ -80,7 +97,10 @@ class FFmpegPrecisionEngine(BaseEngine):
         input_path: Union[str, Path],
         output_path: Union[str, Path],
         progress_callback: Optional[Callable[[float, str], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
     ) -> UpscaleResult:
+        if should_cancel is not None and should_cancel():
+            raise UpscaleCancelledError("Upscale cancelled before ffmpeg started.")
         info = VideoProbe.probe(input_path)
         # LowResolutionError propagates from here unless config.allow_low_res.
         target = ResolutionCalculator.calculate_target_resolution(
@@ -108,6 +128,9 @@ class FFmpegPrecisionEngine(BaseEngine):
         stderr_lines: List[str] = []
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         for line in proc.stderr:
+            if should_cancel is not None and should_cancel():
+                _terminate_process(proc)
+                raise UpscaleCancelledError("Upscale cancelled during encoding.")
             stderr_lines.append(line)
             reporter.report(line)
         if proc.wait() != 0:

@@ -294,3 +294,82 @@ class TestRealESRGANEngine:
         )
         engine = RealESRGANEngine(UpscaleConfig())
         assert engine.is_available() is True
+
+# ---------------------------------------------------------------------------
+# Cancellation (should_cancel)
+# ---------------------------------------------------------------------------
+
+
+class TestCancellation:
+    """should_cancel contract: checked before spawn and per stderr line."""
+
+    def test_cancel_before_start_never_spawns(self, patched_probe, patched_popen):
+        patched_probe(make_info())
+        spawned = patched_popen()
+        from video_upscaler.engines import UpscaleCancelledError
+
+        engine = FFmpegPrecisionEngine(UpscaleConfig())
+        with pytest.raises(UpscaleCancelledError):
+            engine.upscale(Path("in.mp4"), Path("out.mp4"), should_cancel=lambda: True)
+        assert spawned == []
+
+    def test_cancel_mid_stream_terminates_process(self, patched_probe, monkeypatch):
+        patched_probe(make_info())
+        from video_upscaler.engines import UpscaleCancelledError
+
+        calls = {"progress": 0}
+
+        class CancellingPopen(FakePopen):
+            def __init__(self, cmd, **kwargs):
+                super().__init__(cmd, **kwargs)
+                self.terminated = False
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, timeout=None):
+                return -15
+
+        monkeypatch.setattr(
+            "video_upscaler.engines.ffmpeg.subprocess.Popen", CancellingPopen
+        )
+        spawned = []
+        holder = {}
+
+        def recorder(cmd, **kwargs):
+            proc = CancellingPopen(cmd, **kwargs)
+            holder["proc"] = proc
+            spawned.append(cmd)
+            return proc
+
+        monkeypatch.setattr(
+            "video_upscaler.engines.ffmpeg.subprocess.Popen", recorder
+        )
+
+        def should_cancel() -> bool:
+            return calls["progress"] >= 1
+
+        engine = FFmpegPrecisionEngine(UpscaleConfig())
+        with pytest.raises(UpscaleCancelledError):
+            engine.upscale(
+                Path("in.mp4"),
+                Path("out.mp4"),
+                progress_callback=lambda pct, msg: calls.__setitem__(
+                    "progress", calls["progress"] + 1
+                ),
+                should_cancel=should_cancel,
+            )
+        assert spawned  # process was started before cancellation took effect
+        assert holder["proc"].terminated
+
+    def test_no_cancel_completes_normally(self, patched_probe, patched_popen):
+        patched_probe(make_info())
+        patched_popen()
+        engine = FFmpegPrecisionEngine(UpscaleConfig())
+        result = engine.upscale(Path("in.mp4"), Path("out.mp4"), should_cancel=lambda: False)
+        assert result.width == 1440
+
+    def test_cancelled_error_is_upscale_error(self):
+        from video_upscaler.engines import UpscaleCancelledError, UpscaleError
+
+        assert issubclass(UpscaleCancelledError, UpscaleError)

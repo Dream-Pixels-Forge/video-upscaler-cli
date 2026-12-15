@@ -32,7 +32,14 @@ class RealESRGANEngine(BaseEngine):
         input_path: Union[str, Path],
         output_path: Union[str, Path],
         progress_callback: Optional[Callable[[float, str], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
     ) -> UpscaleResult:
+        """Run the realesrgan-ncnn-vulkan binary.
+
+        Note: ``should_cancel`` is accepted for BaseEngine interface parity but
+        is not honored by this adapter in v1 (the binary runs as a single
+        blocking subprocess with no cancellation hook).
+        """
         if not self.is_available():
             raise EngineUnavailableError(
                 f"'{BINARY}' not found on PATH. Install it or use the ffmpeg precision engine."

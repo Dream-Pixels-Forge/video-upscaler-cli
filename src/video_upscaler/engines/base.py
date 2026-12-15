@@ -16,6 +16,10 @@ class UpscaleError(RuntimeError):
     """Raised when the upscale subprocess fails."""
 
 
+class UpscaleCancelledError(UpscaleError):
+    """Raised when an upscale run is cancelled via its ``should_cancel`` callback."""
+
+
 @dataclass
 class UpscaleConfig:
     """User-facing configuration for an upscale run."""
@@ -58,5 +62,11 @@ class BaseEngine(ABC):
         input_path: Union[str, Path],
         output_path: Union[str, Path],
         progress_callback: Optional[Callable[[float, str], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
     ) -> UpscaleResult:
-        """Upscale input_path into output_path, reporting progress as (percent, message)."""
+        """Upscale input_path into output_path, reporting progress as (percent, message).
+
+        When ``should_cancel`` is provided it is polled before launch and between
+        stderr lines; returning True aborts the run and raises
+        :class:`UpscaleCancelledError` after terminating the child process.
+        """
